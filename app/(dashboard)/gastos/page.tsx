@@ -29,13 +29,19 @@ export default async function GastosPage() {
         `)
         .order("fecha", { ascending: false })
 
-    // Current-user client: existing log RLS limits this to Pauleta admins.
-    const { data: emailLogs } = await supabase.from("webhook_logs")
-        .select("id, metadata")
-        .eq("source", "email-inbound")
-        .in("status", ["needs_review", "error"])
-        .order("created_at", { ascending: false })
-        .limit(12)
+    // Original supplier attachments are visible only to Pauleta admins.
+    const { data: { user } } = await supabase.auth.getUser()
+    const { data: profile } = user
+        ? await supabase.from("usuarios").select("rol").eq("id", user.id).maybeSingle()
+        : { data: null }
+    const { data: emailLogs } = profile?.rol === "admin"
+        ? await supabase.from("webhook_logs")
+            .select("id, metadata")
+            .eq("source", "email-inbound")
+            .in("status", ["needs_review", "error"])
+            .order("created_at", { ascending: false })
+            .limit(12)
+        : { data: null }
 
     const emailReviews = (emailLogs || []).flatMap(log => {
         const metadata = log.metadata
