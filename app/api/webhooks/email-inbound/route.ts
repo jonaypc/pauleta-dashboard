@@ -1,49 +1,37 @@
 
 import { NextRequest, NextResponse } from "next/server"
 import { createAdminClient } from "@/lib/supabase/server"
-import { analyzeTextWithGPT, analyzeImageWithGPT } from "@/lib/ai/invoice-parser"
+import { analyzeTextWithGPT, analyzeImageWithGPT, type ParsedInvoiceData } from "@/lib/ai/invoice-parser"
+import { attachmentIdentity, invoiceReviewReasons, isTestDocument } from "@/lib/expenses/email-intake"
 
 // Configurar tiempo máximo - proceso largo
 export const maxDuration = 60
 
 export async function POST(request: NextRequest) {
     try {
-        // 0. Parsear body & Logging (Para debug total)
-        let formData: FormData | null = null
-        try {
-            formData = await request.formData()
-        } catch (e) {
-            console.error("Error parsing form data:", e)
-        }
-
-        const supabase = await createAdminClient()
-        const { data: logEntry, error: logError } = await supabase.from('webhook_logs').insert({
-            source: 'email-inbound',
-            status: 'received',
-            metadata: {
-                headers: Object.fromEntries(request.headers.entries()),
-                url: request.url,
-                form_keys: formData ? Array.from(formData.keys()) : []
-            }
-        }).select().single()
-
-        const logId = logEntry?.id
-
-        // 1. Validar API Key (Seguridad básica)
         const apiKey = request.headers.get("x-api-key") || request.nextUrl.searchParams.get("api_key")
-        if (apiKey !== process.env.EMAIL_INBOUND_API_KEY) {
-            console.error(`[Webhook Auth Error] Received: '${apiKey}'`)
-            if (logId) await supabase.from('webhook_logs').update({ status: 'error', error: 'Unauthorized: Invalid API Key' }).eq('id', logId)
+        if (!process.env.EMAIL_INBOUND_API_KEY || apiKey !== process.env.EMAIL_INBOUND_API_KEY) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
         }
 
-        if (!formData) {
-            if (logId) await supabase.from('webhook_logs').update({ status: 'error', error: 'No Form Data' }).eq('id', logId)
+        let formData: FormData
+        try {
+            formData = await request.formData()
+        } catch {
             return NextResponse.json({ error: "No Form Data" }, { status: 400 })
         }
 
-        const subject = formData.get("subject") as string || "Sin asunto"
-        const from = formData.get("from") as string || "Desconocido"
+        const supabase = await createAdminClient()
+        const subject = String(formData.get("headers[subject]") || formData.get("subject") || "Sin asunto").slice(0, 250)
+        const messageId = String(formData.get("headers[message_id]") || formData.get("headers[message-id]") || "").slice(0, 300)
+        const { data: logEntry, error: logError } = await supabase.from('webhook_logs').insert({
+            source: 'email-inbound',
+            status: 'received',
+            metadata: { subject, message_id: messageId || null }
+        }).select("id").single()
+
+        if (logError || !logEntry) throw new Error("No se pudo registrar la recepción del correo")
+        const logId = logEntry.id
 
         // Buscar adjuntos
         // CloudMailin envía 'attachments[]' o 'attachment1', varia según config.
@@ -93,7 +81,7 @@ export async function POST(request: NextRequest) {
                 status: 'no_attachments',
                 error: 'No PDF/Image found',
                 metadata: {
-                    ...logEntry?.metadata,
+                    subject, message_id: messageId || null,
                     debug_entries: debugEntries // Guardamos info de qué llegó para depurar
                 }
             }).eq('id', logId)
@@ -106,161 +94,151 @@ export async function POST(request: NextRequest) {
         // 3. Procesar cada archivo
         for (const file of files) {
             try {
-                // A. Subir a Storage
-                const fileExt = file.name.split('.').pop()
-                const fileName = `email_${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`
-                const filePath = `facturas_gastos/${fileName}`
-
-                // Necesitamos ArrayBuffer para upload y analisis
-                const arrayBuffer = await file.arrayBuffer()
-                const buffer = Buffer.from(arrayBuffer)
-
-                const { error: uploadError } = await supabase.storage
-                    .from('gastos')
-                    .upload(filePath, file, {
-                        contentType: file.type,
-                        upsert: false
-                    })
-
-                let publicUrl = null
-                if (!uploadError) {
-                    const { data } = supabase.storage.from('gastos').getPublicUrl(filePath)
-                    publicUrl = data.publicUrl
-                } else {
-                    console.error("Storage Error:", uploadError)
-                    throw new Error("Storage upload failed: " + uploadError.message)
+                // Keep unrecognized PDFs in the original Gmail message for manual review.
+                // Do not upload them to the expenses bucket or create placeholder expense rows.
+                if (isTestDocument(file.name)) {
+                    results.push({ file: file.name, status: "needs_review", reasons: ["documento_de_prueba"] })
+                    continue
+                }
+                const buffer = Buffer.from(await file.arrayBuffer())
+                const { hash, expenseId } = attachmentIdentity(buffer)
+                const { data: existing, error: lookupError } = await supabase.from("gastos")
+                    .select("id").eq("id", expenseId).maybeSingle()
+                if (lookupError) throw lookupError
+                if (existing) {
+                    results.push({ file: file.name, status: "duplicate", expense_id: expenseId })
+                    continue
                 }
 
-                let parsedData: any = null
-
-                let debugInfo = { type: 'unknown', text_len: 0, text_preview: '' }
-
-                const isImage = file.type.startsWith("image/")
-                // Make pdf detection more robust based on previous relaxed checks
-                const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf")
-
-                if (isImage) {
-                    const base64 = buffer.toString('base64')
-                    parsedData = await analyzeImageWithGPT(base64, file.type)
-                    debugInfo = { type: 'image', text_len: 0, text_preview: 'GPT Vision' }
-                } else if (isPdf) {
-                    // Polyfill simple para DOMMatrix (necesario para pdfjs-dist en entorno Node)
-                    if (!global.DOMMatrix) {
-                        // @ts-ignore
-                        global.DOMMatrix = class DOMMatrix {
-                            constructor() {
-                                // @ts-ignore
-                                this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.e = 0; this.f = 0;
+                let parsedData: ParsedInvoiceData | null = null
+                let extractedText = ""
+                const isPdf = file.type === "application/pdf" || file.type === "application/x-pdf"
+                    || file.name.toLowerCase().endsWith(".pdf")
+                const isImage = !isPdf && file.type.startsWith("image/")
+                try {
+                    if (isImage) {
+                        const base64 = buffer.toString('base64')
+                        parsedData = await analyzeImageWithGPT(base64, file.type)
+                    } else if (isPdf) {
+                        // Polyfill simple para DOMMatrix (necesario para pdfjs-dist en entorno Node)
+                        if (!global.DOMMatrix) {
+                            // @ts-ignore
+                            global.DOMMatrix = class DOMMatrix {
+                                constructor() {
+                                    // @ts-ignore
+                                    this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.e = 0; this.f = 0;
+                                }
+                                translate() { return this; }
+                                scale() { return this; }
                             }
-                            translate() { return this; }
-                            scale() { return this; }
                         }
-                    }
 
-                    // Direct usage of pdfjs-dist (Legacy build for Node)
-                    // @ts-ignore
-                    const pdfjsLib = require("pdfjs-dist/legacy/build/pdf.js");
-
-                    // Force bundling of worker
-                    // @ts-ignore
-                    try { require("pdfjs-dist/legacy/build/pdf.worker.js"); } catch (e) { }
-
-                    const uint8Array = new Uint8Array(buffer);
-                    const loadingTask = pdfjsLib.getDocument({
-                        data: uint8Array,
-                        // Contexto Node: fonts deshabilitadas y factoria dummy
-                        disableFontFace: true,
-                        verbosity: 0,
+                        // Direct usage of pdfjs-dist (Legacy build for Node)
                         // @ts-ignore
-                        StandardFontDataFactory: class StandardFontDataFactory {
-                            fetch() { return null; }
+                        const pdfjsLib = require("pdfjs-dist/legacy/build/pdf.js");
+
+                        // Force bundling of worker
+                        // @ts-ignore
+                        try { require("pdfjs-dist/legacy/build/pdf.worker.js"); } catch (e) { }
+
+                        const uint8Array = new Uint8Array(buffer);
+                        const loadingTask = pdfjsLib.getDocument({
+                            data: uint8Array,
+                            // Contexto Node: fonts deshabilitadas y factoria dummy
+                            disableFontFace: true,
+                            verbosity: 0,
+                            // @ts-ignore
+                            StandardFontDataFactory: class StandardFontDataFactory {
+                                fetch() { return null; }
+                            }
+                        });
+
+                        const pdfDocument = await loadingTask.promise
+                        let text = ""
+
+                        // Extract text from first 5 pages max to save time
+                        const maxPages = Math.min(pdfDocument.numPages, 5)
+                        for (let i = 1; i <= maxPages; i++) {
+                            const page = await pdfDocument.getPage(i)
+                            const content = await page.getTextContent()
+                            const strings = content.items.map((item: any) => item.str)
+                            text += strings.join(" ") + "\n"
                         }
-                    });
 
-                    const pdfDocument = await loadingTask.promise
-                    let text = ""
-
-                    // Extract text from first 5 pages max to save time
-                    const maxPages = Math.min(pdfDocument.numPages, 5)
-                    for (let i = 1; i <= maxPages; i++) {
-                        const page = await pdfDocument.getPage(i)
-                        const content = await page.getTextContent()
-                        const strings = content.items.map((item: any) => item.str)
-                        text += strings.join(" ") + "\n"
-                    }
-
-                    text = text.trim()
-
-                    debugInfo = {
-                        type: 'pdf',
-                        text_len: text.length,
-                        text_preview: text.substring(0, 100)
-                    }
-
-                    // Si hay texto, usar GPT texto.
-                    if (text.length > 50) {
-                        parsedData = await analyzeTextWithGPT(text)
-                    } else {
-                        // Fallback simple si no hay texto (escan)
-                        parsedData = {
-                            concepto: "PDF Escaneado (Requiere revisión manual)",
-                            confidence: 0,
-                            nombre_proveedor: "Desconocido (Documento Escaneado)",
-                            importe: 0
+                        extractedText = text.trim()
+                        if (extractedText.length > 50 && !isTestDocument(file.name, extractedText)) {
+                            parsedData = await analyzeTextWithGPT(extractedText)
                         }
                     }
+                } catch {
+                    results.push({ file: file.name, status: "needs_review", reasons: ["no_se_pudo_leer"] })
+                    continue
                 }
+
+                const reasons = isTestDocument(file.name, extractedText)
+                    ? ["documento_de_prueba"] : invoiceReviewReasons(parsedData)
+                if (reasons.length || !parsedData) {
+                    results.push({ file: file.name, status: "needs_review", reasons })
+                    continue
+                }
+
+                const extension = isPdf ? "pdf" : (file.type === "image/png" ? "png" : file.type === "image/jpeg" ? "jpg" : "img")
+                const filePath = `facturas_gastos/email_${hash}.${extension}`
+                const bucket = supabase.storage.from("gastos")
+                const { error: uploadError } = await bucket.upload(filePath, file, {
+                    contentType: isPdf ? "application/pdf" : file.type,
+                    upsert: true
+                })
+                if (uploadError) throw new Error("No se pudo conservar el adjunto de la factura")
+                const publicUrl = bucket.getPublicUrl(filePath).data.publicUrl
 
                 // C. Insertar en BD
                 // Gestionar proveedor (intentar buscar)
                 let proveedor_id = null
-                if (parsedData?.nombre_proveedor) {
+                if (typeof parsedData.nombre_proveedor === "string" && parsedData.nombre_proveedor.trim()) {
                     const { data: prov } = await supabase.from("proveedores")
                         .select("id")
-                        .ilike("nombre", parsedData.nombre_proveedor)
+                        .ilike("nombre", parsedData.nombre_proveedor.trim())
                         .maybeSingle()
                     if (prov) proveedor_id = prov.id
                 }
 
-                const { error: insertError } = await supabase.from("gastos").insert({
-                    fecha: parsedData?.fecha || new Date().toISOString(),
-                    importe: parsedData?.importe || 0,
-                    numero: parsedData?.numero || `EMAIL-${Date.now()}`,
+                const { data: inserted, error: insertError } = await supabase.from("gastos").upsert({
+                    id: expenseId,
+                    fecha: parsedData.fecha!.trim(),
+                    importe: parsedData.importe,
+                    numero: parsedData.numero!.trim(),
                     proveedor_id,
                     estado: 'pendiente',
-                    notas: `Importado desde Email.\nConcepto: ${parsedData?.concepto || subject}\nDebug: ${debugInfo.type} (${debugInfo.text_len} chars).`,
+                    notas: `Importado desde Email.\nConcepto: ${parsedData.concepto || subject}`,
                     archivo_url: publicUrl,
-                    base_imponible: parsedData?.base_imponible,
-                    impuestos: parsedData?.iva
+                    base_imponible: parsedData.base_imponible,
+                    impuestos: parsedData.iva
+                }, { onConflict: "id", ignoreDuplicates: true }).select("id")
+
+                if (insertError) throw new Error("No se pudo registrar el gasto")
+                results.push({
+                    file: file.name,
+                    status: inserted?.length ? "success" : "duplicate",
+                    expense_id: expenseId
                 })
 
-                if (insertError) {
-                    console.error("DB Insert Error:", insertError)
-                    results.push({
-                        file: file.name,
-                        status: "error_db",
-                        error: insertError.message,
-                        debug: debugInfo
-                    })
-                } else {
-                    results.push({
-                        file: file.name,
-                        status: "success",
-                        parsed: parsedData,
-                        debug: debugInfo
-                    })
-                }
-
             } catch (err: any) {
-                console.error(`Error processing file ${file.name}:`, err)
-                results.push({ file: file.name, status: "error_process", error: err.message })
+                const message = err instanceof Error ? err.message : "No se pudo procesar el archivo"
+                results.push({ file: file.name, status: "error_process", error: message })
             }
         }
 
-        if (logId) await supabase.from('webhook_logs').update({ status: 'success', metadata: { results } }).eq('id', logId)
+        const hasError = results.some(result => result.status === "error_process")
+        const needsReview = results.some(result => result.status === "needs_review")
+        const status = hasError ? "error" : needsReview ? "needs_review" : "success"
+        const { error: resultLogError } = await supabase.from('webhook_logs').update({
+            status,
+            metadata: { subject, message_id: messageId || null, results }
+        }).eq('id', logId)
+        if (resultLogError) throw new Error("No se pudo registrar el resultado del correo")
 
-        console.log(`[Webhook Success] Processed ${results.length} files successfully.`)
-        return NextResponse.json({ success: true, results })
+        return NextResponse.json({ success: !hasError, needs_review: needsReview, results }, { status: hasError ? 500 : 200 })
 
     } catch (error: any) {
         console.error("Webhook Error:", error)

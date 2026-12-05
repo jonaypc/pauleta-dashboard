@@ -29,6 +29,33 @@ export default async function GastosPage() {
         `)
         .order("fecha", { ascending: false })
 
+    // Current-user client: existing log RLS limits this to Pauleta admins.
+    const { data: emailLogs } = await supabase.from("webhook_logs")
+        .select("id, metadata")
+        .eq("source", "email-inbound")
+        .in("status", ["needs_review", "error"])
+        .order("created_at", { ascending: false })
+        .limit(12)
+
+    const emailReviews = (emailLogs || []).flatMap(log => {
+        const metadata = log.metadata
+        if (!Array.isArray(metadata?.results)) return []
+        const id = typeof metadata.message_id === "string" ? metadata.message_id.replace(/^<|>$/g, "") : ""
+        return metadata.results.flatMap((item: {
+            file?: unknown; status?: string; reasons?: string[]
+        }, index: number) => {
+            if (item.status !== "needs_review" && item.status !== "error_process") return []
+            if (item.reasons?.includes("documento_de_prueba") || typeof item.file !== "string") return []
+            const q = /^[^\s<>@]+@[^\s<>@]+$/.test(id)
+                ? `rfc822msgid:${id}` : `filename:"${item.file.replace(/["\r\n]/g, "")}"`
+            return [{
+                key: `${log.id}-${index}`,
+                file: item.file,
+                url: `https://mail.google.com/mail/u/?authuser=contacto%40pauletacanaria.es#search/${encodeURIComponent(`in:anywhere ${q}`)}`
+            }]
+        })
+    }).slice(0, 8)
+
     const gastosList = (gastos as any) || []
 
     // Cálculos para estadísticas globles (Mes actual)
@@ -72,6 +99,24 @@ export default async function GastosPage() {
                     </Button>
                 </div>
             </div>
+
+            {emailReviews.length > 0 && (
+                <section aria-labelledby="email-review-title" className="space-y-2 rounded-lg border p-4">
+                    <h2 id="email-review-title" className="font-semibold">Adjuntos de correo no registrados</h2>
+                    <p className="text-sm text-muted-foreground">
+                        Estos adjuntos no generaron un gasto. El original sigue en Gmail de Pauleta.
+                    </p>
+                    <ul className="space-y-1 text-sm">
+                        {emailReviews.map(item => (
+                            <li key={item.key}>
+                                <a href={item.url} target="_blank" rel="noopener noreferrer" className="break-all underline">
+                                    {item.file}
+                                </a>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
 
             {/* Estadísticas */}
             <GastosStats
