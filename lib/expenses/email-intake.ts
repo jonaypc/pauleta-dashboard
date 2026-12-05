@@ -13,7 +13,7 @@ function hasText(value: unknown): value is string {
 }
 
 export function isTestDocument(filename: string, text = "") {
-    return /(?:^|[^\p{L}])no[\s_-]+contabilizar(?:$|[^\p{L}])/iu.test(filename)
+    return /(?:^|[\s_.-])no[\s_-]+contabilizar(?:$|[\s_.-])/i.test(filename)
         || /^\s*prueba\s*[,;:\-–—]?\s*no\s+contabilizar\b/i.test(text)
 }
 
