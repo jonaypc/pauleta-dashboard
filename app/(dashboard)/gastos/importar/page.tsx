@@ -1,5 +1,6 @@
 "use client"
 
+import { expenseDocumentUrl } from "@/lib/expenses/document-url"
 import { useState, useEffect, useCallback, useMemo } from "react"
 import { SmartExpenseImporter, ExtractedExpenseData } from "@/components/gastos/SmartExpenseImporter"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
@@ -379,7 +380,7 @@ export default function ImportarGastosPage() {
                                         asChild
                                     >
                                         <a
-                                            href={drafts[selectedDraftIndex].archivo_url || (drafts[selectedDraftIndex].archivo_file ? URL.createObjectURL(drafts[selectedDraftIndex].archivo_file) : '#')}
+                                            href={expenseDocumentUrl(drafts[selectedDraftIndex]) || (drafts[selectedDraftIndex].archivo_file ? URL.createObjectURL(drafts[selectedDraftIndex].archivo_file) : '#')}
                                             target="_blank"
                                             rel="noopener noreferrer"
                                         >
@@ -392,16 +393,9 @@ export default function ImportarGastosPage() {
                             <div className="flex-1 min-h-0 w-full p-4 pt-12">
                                 {selectedDraftIndex !== null && drafts[selectedDraftIndex] ? (
                                     <>
-                                        {/* DEBUG BOX - VISIBLE */}
-                                        <div className="bg-red-500 text-white p-4 rounded-lg mb-4 text-sm">
-                                            <p className="font-bold text-lg mb-2">🔍 DEBUG INFO (v2026-02-08 18:10)</p>
-                                            <p>📁 archivo_file: {drafts[selectedDraftIndex].archivo_file ? `SI - ${drafts[selectedDraftIndex].archivo_file.name}` : 'NO (null)'}</p>
-                                            <p>🔗 archivo_url: {drafts[selectedDraftIndex].archivo_url || 'NO (null)'}</p>
-                                            <p>📊 Hay datos: {drafts[selectedDraftIndex] ? 'SI' : 'NO'}</p>
-                                        </div>
                                         <DocumentPreview
                                             file={drafts[selectedDraftIndex].archivo_file}
-                                            url={drafts[selectedDraftIndex].archivo_url || undefined}
+                                            url={expenseDocumentUrl(drafts[selectedDraftIndex])}
                                         />
                                     </>
                                 ) : (
@@ -488,7 +482,7 @@ export default function ImportarGastosPage() {
 
 // Componente para visualizar el borrador en la lista principal
 function DraftItem({ draft, onRemove, onReview }: { draft: ExtractedExpenseData, onRemove: () => void, onReview: () => void }) {
-    const fileUrl = draft.archivo_url || (draft.archivo_file ? URL.createObjectURL(draft.archivo_file) : null)
+    const fileUrl = expenseDocumentUrl(draft) || (draft.archivo_file ? URL.createObjectURL(draft.archivo_file) : null)
 
     return (
         <div className="flex items-center justify-between p-4 border rounded-lg bg-card shadow-sm hover:border-primary/50 transition-colors">

@@ -1,5 +1,6 @@
 "use client"
 
+import { expenseDocumentUrl } from "@/lib/expenses/document-url"
 import { useState } from "react"
 import {
     Table,
@@ -409,7 +410,7 @@ export function GastosTable({ gastos }: GastosTableProps) {
                                                                     )}
                                                                     {gasto.archivo_url && (
                                                                         <Button size="icon" variant="ghost" className="h-8 w-8 text-blue-600 hover:text-blue-700 hover:bg-blue-50" asChild title="Ver recibo">
-                                                                            <a href={gasto.archivo_url} target="_blank" rel="noopener noreferrer">
+                                                                            <a href={expenseDocumentUrl(gasto)} target="_blank" rel="noopener noreferrer">
                                                                                 <FileText className="h-4 w-4" />
                                                                             </a>
                                                                         </Button>

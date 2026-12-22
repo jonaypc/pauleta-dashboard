@@ -20,6 +20,7 @@ if (typeof window !== 'undefined') {
 }
 
 export interface ExtractedExpenseData {
+    id?: string
     fecha: string | null
     importe: number | null
     numero: string | null

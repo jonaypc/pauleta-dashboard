@@ -1,5 +1,6 @@
 "use client"
 
+import { expenseDocumentUrl } from "@/lib/expenses/document-url"
 import { useState, useEffect, useMemo } from "react"
 import { SmartExpenseImporter, ExtractedExpenseData } from "@/components/gastos/SmartExpenseImporter"
 import { GastoForm } from "@/components/gastos/GastoForm"
@@ -287,7 +288,7 @@ export default function NuevoGastoPage() {
                             {extractedData.archivo_file || extractedData.archivo_url ? (
                                 <DocumentPreview
                                     file={extractedData.archivo_file}
-                                    url={extractedData.archivo_url}
+                                    url={expenseDocumentUrl(extractedData)}
                                 />
                             ) : (
                                 <div className="h-full flex items-center justify-center text-slate-500">

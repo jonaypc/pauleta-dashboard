@@ -1,3 +1,4 @@
+import { expenseDocumentUrl } from "@/lib/expenses/document-url"
 import { createClient } from "@/lib/supabase/server"
 import { notFound } from "next/navigation"
 import { Button } from "@/components/ui/button"
@@ -27,6 +28,7 @@ export default async function GastoDetailPage({ params }: PageProps) {
         notFound()
     }
 
+    const documentUrl = expenseDocumentUrl(gasto)
     return (
         <div className="space-y-6">
             <div className="flex items-center gap-4">
@@ -106,7 +108,7 @@ export default async function GastoDetailPage({ params }: PageProps) {
                     </Card>
 
                     {/* Previsualización del Archivo */}
-                    {gasto.archivo_url ? (
+                    {documentUrl ? (
                         <Card className="offset-card h-[600px] flex flex-col">
                             <CardHeader className="flex flex-row items-center justify-between pb-2">
                                 <CardTitle className="text-sm font-medium flex items-center gap-2">
@@ -114,21 +116,21 @@ export default async function GastoDetailPage({ params }: PageProps) {
                                     Factura Adjunta
                                 </CardTitle>
                                 <Button variant="outline" size="sm" asChild>
-                                    <a href={gasto.archivo_url} target="_blank" rel="noopener noreferrer">
+                                    <a href={documentUrl} target="_blank" rel="noopener noreferrer">
                                         <Download className="mr-2 h-3 w-3" /> Descargar
                                     </a>
                                 </Button>
                             </CardHeader>
                             <CardContent className="flex-1 p-0 overflow-hidden bg-slate-100 relative">
-                                {gasto.archivo_url.toLowerCase().endsWith('.pdf') ? (
+                                {documentUrl.toLowerCase().endsWith('.pdf') ? (
                                     <iframe
-                                        src={`${gasto.archivo_url}#toolbar=0`}
+                                        src={`${documentUrl}#toolbar=0`}
                                         className="w-full h-full border-0"
                                     />
                                 ) : (
                                     /* eslint-disable-next-line @next/next/no-img-element */
                                     <img
-                                        src={gasto.archivo_url}
+                                        src={documentUrl}
                                         alt="Factura"
                                         className="w-full h-full object-contain"
                                     />
