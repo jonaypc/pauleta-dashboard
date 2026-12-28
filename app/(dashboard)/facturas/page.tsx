@@ -195,7 +195,9 @@ export default async function FacturasPage({ searchParams }: PageProps) {
                     )}
                 </div>
             )}
+            <Link href="/facturas/historial-bajas" className="inline-block text-sm text-muted-foreground underline">
+                Historial de eliminaciones
+            </Link>
         </div>
     )
 }
-

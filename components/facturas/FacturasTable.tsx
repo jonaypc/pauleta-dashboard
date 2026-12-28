@@ -1,4 +1,5 @@
 "use client"
+import { eliminarFactura } from "@/lib/actions/facturas"
 import { useState } from "react"
 import Link from "next/link"
 import { MoreHorizontal, Eye, Pencil, Send, XCircle, CheckCircle, Trash2, ArrowLeftRight, CreditCard, MessageCircle, Printer, Mail, MailCheck, EyeIcon, Loader2, FileStack, FileText, X, Download } from "lucide-react"
@@ -203,21 +204,8 @@ export function FacturasTable({
     const handleDelete = async (factura: Factura) => {
         setIsActionLoading(true)
         try {
-            // Eliminar líneas primero (aunque ON DELETE CASCADE debería manejarlo, es más seguro)
-            const { error: errorLineas } = await supabase
-                .from("lineas_factura")
-                .delete()
-                .eq("factura_id", factura.id)
-
-            if (errorLineas) throw errorLineas
-
-            // Eliminar factura
-            const { error } = await supabase
-                .from("facturas")
-                .delete()
-                .eq("id", factura.id)
-
-            if (error) throw error
+            const result = await eliminarFactura(factura.id)
+            if (result.error) throw new Error(result.error)
 
             toast({
                 title: "Factura eliminada",
