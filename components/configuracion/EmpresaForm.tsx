@@ -91,7 +91,7 @@ export function EmpresaForm({ initialData }: EmpresaFormProps) {
                 // Update
                 const { error } = await supabase
                     .from("empresa")
-                    .update(values)
+                    .update({ ...values, ultimo_num_factura: undefined })
                     .eq("id", initialData.id)
 
                 if (error) throw error
@@ -316,13 +316,14 @@ export function EmpresaForm({ initialData }: EmpresaFormProps) {
                                         <FormLabel>Último Nº Factura</FormLabel>
                                         <FormControl>
                                             <Input
+                                                readOnly={!!initialData}
                                                 type="number"
                                                 placeholder="0"
                                                 {...field}
                                             />
                                         </FormControl>
                                         <FormDescription>
-                                            El siguiente será X + 1
+                                            Se actualiza automáticamente al guardar cada factura
                                         </FormDescription>
                                         <FormMessage />
                                     </FormItem>

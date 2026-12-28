@@ -190,41 +190,7 @@ export function FacturaForm({
                     variant: "success",
                 })
             } else {
-                let finalNumero = numero;
-
-                // Si no se especificó número, generarlo automáticamente
-                if (!finalNumero) {
-                    const { data: numeroData, error: numeroError } = await supabase.rpc(
-                        "generar_numero_factura"
-                    )
-                    if (numeroError) throw numeroError
-                    finalNumero = numeroData;
-                }
-
-                // Crear nueva factura (directamente en estado emitida)
-                const { data: nuevaFactura, error: facturaError } = await supabase
-                    .from("facturas")
-                    .insert({
-                        numero: finalNumero,
-                        cliente_id: clienteId,
-                        fecha,
-                        fecha_vencimiento: fechaVencimiento || null,
-                        notas: notas || null,
-                        establecimiento_entrega: establecimientoEntrega.trim() || null,
-                        direccion_entrega_factura: direccionEntrega.trim() || null,
-                        estado: "emitida",
-                        base_imponible: baseImponible,
-                        igic,
-                        total,
-                    })
-                    .select("id")
-                    .single()
-
-                if (facturaError) throw facturaError
-
-                // Insertar líneas
                 const lineasData = lineas.map((l) => ({
-                    factura_id: nuevaFactura.id,
                     producto_id: l.producto_id || null,
                     descripcion: l.descripcion,
                     cantidad: l.cantidad,
@@ -237,11 +203,24 @@ export function FacturaForm({
                     fecha_servicio: l.fecha_servicio || null,
                 }))
 
-                const { error: lineasError } = await supabase
-                    .from("lineas_factura")
-                    .insert(lineasData)
-
-                if (lineasError) throw lineasError
+                const { data: creada, error: facturaError } = await supabase.rpc("pc_emitir_factura", {
+                    cabecera: {
+                        numero: numero.trim() || null,
+                        cliente_id: clienteId,
+                        fecha,
+                        fecha_vencimiento: fechaVencimiento || null,
+                        notas: notas || null,
+                        establecimiento_entrega: establecimientoEntrega.trim() || null,
+                        direccion_entrega_factura: direccionEntrega.trim() || null,
+                        estado: "emitida",
+                        base_imponible: baseImponible,
+                        igic,
+                        total,
+                    },
+                    lineas: lineasData,
+                })
+                if (facturaError) throw facturaError
+                const finalNumero = creada.numero
 
                 toast({
                     title: "Factura creada",
@@ -314,12 +293,13 @@ export function FacturaForm({
                         </Label>
                         <Input
                             id="numero"
+                            readOnly={!!factura && /^F[0-9]+$/.test(factura.numero)}
                             placeholder="Automático"
                             value={numero}
                             onChange={(e) => setNumero(e.target.value)}
                         />
                         <p className="text-xs text-muted-foreground">
-                            Dejar vacío para autogerenar (ej: F501)
+                            {factura ? "Se conserva la numeración de la serie activa" : "Dejar vacío para asignar el siguiente número al guardar"}
                         </p>
                     </div>
                 </CardContent>
